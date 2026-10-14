@@ -15,7 +15,8 @@ const CONN_COLORS = ['#8a76ac', '#2b2333', '#c0392b', '#79c0ff', '#7ee787']
 // post-it (sticky) fica por último na barra
 const TOOLS = [
   ['select', '↖', 'Selecionar (V)'], ['rect', '▭', 'Retângulo'], ['ellipse', '◯', 'Elipse'],
-  ['arrow', '↗', 'Seta'], ['text', 'T', 'Texto (T)'], ['pen', '✎', 'Caneta'], ['sticky', 'postit', 'Post-it (N)'],
+  ['arrow', '↗', 'Seta'], ['text', 'T', 'Texto (T)'], ['pen', '✎', 'Caneta'], ['comment', '💬', 'Comentário (C): clique num elemento ou em qualquer lugar do quadro'],
+  ['sticky', 'postit', 'Post-it (N)'],
 ]
 
 // caixa (bounding box) de qualquer objeto em coords do mundo
@@ -137,6 +138,22 @@ const roundedPath = (pts, r = 12) => {
   return d
 }
 
+// "14/10, 09:27" no horário de quem está vendo
+const quando = (iso) => {
+  if (!iso) return ''
+  const d = new Date(iso)
+  return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+// conversa aberta = tem comentário e ninguém marcou como resolvida
+const conversaAberta = (o) => !!(o && o.comments && o.comments.length && !o.resolved)
+// nome curto do elemento, pra lista de conversas
+const rotuloDoElemento = (o) => {
+  if (o.type === 'comment') return 'Comentário no quadro'
+  const t = String(o.text || '').replace(/\s+/g, ' ').trim()
+  const nome = { sticky: 'Post-it', rect: 'Retângulo', ellipse: 'Elipse', text: 'Texto', image: 'Imagem', arrow: 'Seta', pen: 'Desenho' }[o.type] || 'Elemento'
+  return t ? `${nome}: ${t.length > 40 ? t.slice(0, 39) + '…' : t}` : nome
+}
+
 function OmniaLogo() {
   return <img className="ob-img" src="/logo.png" alt="omnia.board" draggable="false" />
 }
@@ -235,6 +252,8 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
   const [menu, setMenu] = useState(null)
   const [commentFor, setCommentFor] = useState(null)
   const [commentText, setCommentText] = useState('')
+  const [painelComentarios, setPainelComentarios] = useState(false)
+  const commentForRef = useRef(commentFor); useEffect(() => { commentForRef.current = commentFor }, [commentFor])
   const [guides, setGuides] = useState([])
   const [aviso, setAviso] = useState(null)
 
@@ -319,6 +338,10 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
 
   useEffect(() => {
     const kd = (e) => {
+      // Digitando num campo (caixa de comentário): as teclas são do campo. Sem
+      // isso, Backspace apagava o elemento selecionado e "c" trocava a ferramenta.
+      const tg = e.target
+      if (tg && (tg.tagName === 'TEXTAREA' || tg.tagName === 'INPUT')) return
       if (e.code === 'Space') spaceRef.current = true
       const mod = e.ctrlKey || e.metaKey
       if (mod && e.key.toLowerCase() === 'z') { if (editing) return; e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); return }
@@ -366,9 +389,9 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
         }
         return
       }
-      if (e.key === 'Escape') { setSelIds(new Set()); setEditing(null); setMenu(null); setCommentFor(null); return }
+      if (e.key === 'Escape') { setSelIds(new Set()); setEditing(null); setMenu(null); fecharComentarios(); setPainelComentarios(false); return }
       if (mod || e.altKey) return
-      if (e.key === 'v') setTool('select'); if (e.key === 'n') setTool('sticky'); if (e.key === 't') setTool('text')
+      if (e.key === 'v') setTool('select'); if (e.key === 'n') setTool('sticky'); if (e.key === 't') setTool('text'); if (e.key === 'c') setTool('comment')
     }
     const ku = (e) => { if (e.code === 'Space') spaceRef.current = false }
     window.addEventListener('keydown', kd); window.addEventListener('keyup', ku)
@@ -462,6 +485,39 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
   // elementos que servem de referência pro alinhamento (tudo que tem caixa e não está sendo movido)
   const snapOthers = (skip) => Object.values(objsRef.current).filter(o => !skip.has(o.id) && o.type !== 'arrow' && o.type !== 'pen').map(bboxOf)
 
+  // Comentários ficam dentro do próprio elemento (o.comments), então andam
+  // junto com ele no tempo real, no salvamento e no desfazer.
+  const abrirComentarios = (id, x, y, novo = false) => { setCommentText(''); setMenu(null); setCommentFor({ id, x, y, novo }) }
+  // Comentário solto que fechou sem nada escrito não fica no quadro.
+  const fecharComentarios = () => {
+    const cf = commentForRef.current
+    if (cf && cf.novo) { const o = objsRef.current[cf.id]; if (o && o.type === 'comment' && !(o.comments || []).length) applyOp({ t: 'del', id: cf.id }) }
+    setCommentFor(null)
+  }
+  const comentar = (id) => {
+    const t = commentText.trim(); if (!t) return
+    mutate(id, o => ({ ...o, resolved: false, comments: [...(o.comments || []), { id: uid(), author: name, authorId: meId, at: new Date().toISOString(), text: t }] }))
+    setCommentText('')
+    setCommentFor(cf => cf && cf.id === id ? { ...cf, novo: false } : cf)
+  }
+  const apagarComentario = (id, cid) => mutate(id, o => ({ ...o, comments: (o.comments || []).filter(c => c.id !== cid) }))
+  // Resolver: o comentário solto sai do quadro; no elemento, a conversa some
+  // da contagem e volta se alguém comentar de novo. Dá pra desfazer (Ctrl+Z).
+  const resolver = (id) => {
+    const o = objsRef.current[id]; if (!o) return
+    if (o.type === 'comment') { applyOp({ t: 'del', id }); pushHist({ t: 'up', o: clone(o) }, { t: 'del', id }) }
+    else mutate(id, x => ({ ...x, resolved: true }))
+    setCommentFor(null)
+  }
+  // Leva a tela até o elemento e abre a conversa dele.
+  const irParaConversa = (id) => {
+    const o = objsRef.current[id]; if (!o) return
+    const b = bboxOf(o); const r = vpRef.current.getBoundingClientRect(); const z = viewRef.current.z
+    const nv = { z, x: r.width / 2 - (b.x + b.w / 2) * z, y: r.height / 2 - (b.y + b.h / 2) * z }
+    setView(nv); setSelSingle(id)
+    abrirComentarios(id, r.left + r.width / 2 + (b.w / 2) * z + 16, r.top + r.height / 2 - 40)
+  }
+
   const linkDown = useRef(null)
   const linkTimer = useRef(null)
   const onPointerDown = (e) => {
@@ -482,7 +538,7 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
     if (link) e.preventDefault()
     linkDown.current = link ? { href: link.href, x: e.clientX, y: e.clientY } : null
     vpRef.current.setPointerCapture(e.pointerId)
-    setHoverId(null); setMenu(null); setCommentFor(null)
+    setHoverId(null); setMenu(null); fecharComentarios()
 
     // botão DIREITO num elemento => menu de contexto (o onContextMenu abre; aqui só não paneia)
     if (e.button === 2 && hitId) return
@@ -522,6 +578,15 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
     if (handle && selRef.current.size === 1) {
       const id = [...selRef.current][0]; const o = objsRef.current[id]
       drag.current = { mode: 'resize', id, corner: handle, sx: wp.x, sy: wp.y, orig: { x: o.x, y: o.y, w: o.w || 200, h: o.h || 50 }, before: clone(o), others: o.rot ? [] : snapOthers(new Set([id])) }; return
+    }
+
+    if (tool === 'comment') {
+      setTool('select')
+      if (hitId && objsRef.current[hitId]) { setSelSingle(hitId); abrirComentarios(hitId, e.clientX + 12, e.clientY); return }
+      const pin = { id: uid(), type: 'comment', x: wp.x - 4, y: wp.y - 34, w: 34, h: 34, comments: [] }
+      applyOp({ t: 'up', o: pin }); pushHist({ t: 'del', id: pin.id }, { t: 'up', o: pin })
+      abrirComentarios(pin.id, e.clientX + 24, e.clientY - 20, true)
+      return
     }
 
     if (tool === 'select') {
@@ -669,6 +734,8 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
         d.ids.forEach(id => { const o = objsRef.current[id]; if (o) { ups.push({ t: 'up', o: clone(o) }); befores.push({ t: 'up', o: d.befores[id] }) } })
         ups.forEach(u => chanRef.current?.send({ type: 'broadcast', event: 'op', payload: u })); scheduleSave()
         pushHist({ t: 'batch', ops: befores }, { t: 'batch', ops: ups })
+      } else if (d.ids.length === 1 && objsRef.current[d.ids[0]]?.type === 'comment' && e && e.type === 'pointerup') {
+        abrirComentarios(d.ids[0], e.clientX + 18, e.clientY - 20)
       }
       return
     }
@@ -729,7 +796,9 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
   const zoomTo = (nz) => setView(v => { const el = vpRef.current.getBoundingClientRect(); const mx = el.width / 2, my = el.height / 2; const wx = (mx - v.x) / v.z, wy = (my - v.y) / v.z; return { z: nz, x: mx - wx * nz, y: my - wy * nz } })
 
   const others = Object.entries(peers).filter(([id]) => id !== meId)
-  const cbadge = (o) => o.comments?.length ? <div className="cbadge" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setCommentText(''); setMenu(null); setCommentFor({ id: o.id, x: e.clientX, y: e.clientY }) }}>💬 {o.comments.length}</div> : null
+  const cbadge = (o) => conversaAberta(o) ? <div className="cbadge" title="Ver comentários" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); abrirComentarios(o.id, e.clientX, e.clientY) }}>💬 {o.comments.length}</div> : null
+  const conversas = Object.values(objs).filter(conversaAberta)
+    .sort((a, b) => String(b.comments[b.comments.length - 1].at || '').localeCompare(String(a.comments[a.comments.length - 1].at || '')))
 
   const selArr = [...selIds]
   const soleSel = selArr.length === 1 ? objs[selArr[0]] : null
@@ -811,6 +880,9 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
           if (o.type === 'sticky') return (<div key={o.id} data-id={o.id} className={'obj sticky' + selCls} style={{ left: o.x, top: o.y, width: o.w, height: o.h, background: o.color, transform: rotT }}>
             <Rich o={o} editing={editing === o.id} editRef={editRef} className="sticky-rt" style={{ ...textStyle(o), textAlign: alignOf(o), color: o.tcolor || (o.color === '#111111' ? '#ffffff' : undefined) }} ph="" onChange={(p) => livePatch(o.id, p)} onBlur={() => endEdit(o.id)} />{cbadge(o)}
           </div>)
+          if (o.type === 'comment') return (<div key={o.id} data-id={o.id} className={'obj cpin' + selCls + (commentFor?.id === o.id ? ' open' : '')} style={{ left: o.x, top: o.y, width: o.w, height: o.h }} title="Comentário">
+            <span className="cpin-ic">💬</span>{(o.comments || []).length > 1 && <span className="cpin-n">{o.comments.length}</span>}
+          </div>)
           if (o.type === 'image') return (<div key={o.id} data-id={o.id} className={'obj img-obj' + selCls} style={{ left: o.x, top: o.y, width: o.w, height: o.h, transform: rotT }}>
             <img src={o.src} alt="" draggable="false" />{cbadge(o)}
           </div>)
@@ -867,6 +939,9 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
           <span className="board-name">{boardName}</span>
         </div>
         <div className="top-right">
+          <button className={'cbtn-top' + (painelComentarios ? ' on' : '')} title="Todas as conversas do quadro" onPointerDown={(e) => e.stopPropagation()} onClick={() => setPainelComentarios(p => !p)}>
+            💬 {conversas.length ? conversas.length : ''}<span className="cbtn-lbl">Comentários</span>
+          </button>
           <div className="presence">
             {[{ id: meId, name, color: meColor }, ...others.map(([id, u]) => ({ id, ...u }))].slice(0, 8).map(u => (
               <div key={u.id} className="ava" title={u.id === meId ? name + ' (você)' : u.name} style={{ background: u.color }}>{(u.name || '?').slice(0, 1).toUpperCase()}</div>
@@ -943,7 +1018,7 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
               <div className="ctx-colors">{NOTE_COLORS.map(c => <span key={c} className={'ctx-sw' + (m.color === c ? ' on' : '')} style={{ background: c }} onClick={() => mutate(menu.id, o => ({ ...o, color: c }))} />)}</div>
             </div>
           )}
-          <button className="ctx-item" onClick={() => { setCommentText(''); setCommentFor({ id: menu.id, x: menu.x, y: menu.y }); setMenu(null) }}>💬 Adicionar comentário</button>
+          <button className="ctx-item" onClick={() => abrirComentarios(menu.id, menu.x, menu.y)}>💬 {conversaAberta(m) ? 'Ver comentários' : 'Adicionar comentário'}</button>
           <button className="ctx-item danger" onClick={() => { const o = objsRef.current[menu.id]; applyOp({ t: 'del', id: menu.id }); if (o) pushHist({ t: 'up', o }, { t: 'del', id: menu.id }); setSelIds(new Set()); setMenu(null) }}>🗑 Apagar</button>
         </div>
       ) })()}
@@ -960,18 +1035,45 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
         </div>
       ) })()}
 
-      {commentFor && objs[commentFor.id] && (
-        <div className="cmenu" style={{ left: Math.min(commentFor.x, window.innerWidth - 280), top: Math.min(commentFor.y, window.innerHeight - 260) }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
-          <div className="cmenu-head">Comentários</div>
-          <div className="clist">
-            {(objs[commentFor.id].comments || []).map(c => <div key={c.id} className="citem"><b>{c.author}</b> {c.text}</div>)}
-            {!(objs[commentFor.id].comments || []).length && <div className="cempty">Nenhum comentário ainda.</div>}
+      {commentFor && objs[commentFor.id] && (() => { const co = objs[commentFor.id]; const lista = co.comments || []; return (
+        <div className="cmenu" style={{ left: clamp(commentFor.x, 8, window.innerWidth - 320), top: clamp(commentFor.y, 8, window.innerHeight - 380) }} onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+          <div className="cmenu-head">
+            <span>Comentários</span>
+            {lista.length > 0 && <button className="cresolve" title="Marcar a conversa como resolvida" onClick={() => resolver(commentFor.id)}>✓ Resolver</button>}
+            <button className="cclose" title="Fechar (Esc)" onClick={fecharComentarios}>×</button>
           </div>
-          <textarea className="cinput" autoFocus placeholder="Escreva um comentário…" value={commentText} onChange={(e) => setCommentText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const t = commentText.trim(); if (t) { mutate(commentFor.id, o => ({ ...o, comments: [...(o.comments || []), { id: uid(), author: name, text: t }] })); setCommentText('') } } }} />
+          {lista.length > 0 && (
+            <div className="clist">
+              {lista.map(c => (
+                <div key={c.id} className="citem">
+                  <div className="ctop"><b>{c.author}</b><span className="cwhen">{quando(c.at)}</span>
+                    {(c.authorId ? c.authorId === meId : c.author === name) && <button className="cdel" title="Apagar meu comentário" onClick={() => apagarComentario(commentFor.id, c.id)}>×</button>}
+                  </div>
+                  <div className="ctext">{c.text}</div>
+                </div>
+              ))}
+            </div>
+          )}
+          <textarea className="cinput" autoFocus placeholder={lista.length ? 'Responder…' : 'Escreva um comentário…'} value={commentText} onChange={(e) => setCommentText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); fecharComentarios() } if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); comentar(commentFor.id) } }} />
           <div className="crow">
-            <button className="btn" onClick={() => setCommentFor(null)}>Fechar</button>
-            <button className="btn primary" onClick={() => { const t = commentText.trim(); if (!t) return; mutate(commentFor.id, o => ({ ...o, comments: [...(o.comments || []), { id: uid(), author: name, text: t }] })); setCommentText('') }}>Comentar</button>
+            <span className="chint">Enter envia · Shift+Enter pula linha</span>
+            <button className="btn primary" disabled={!commentText.trim()} onClick={() => comentar(commentFor.id)}>Comentar</button>
           </div>
+        </div>
+      ) })()}
+
+      {painelComentarios && (
+        <div className="cpanel" onPointerDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+          <div className="cmenu-head"><span>Conversas abertas</span><button className="cclose" title="Fechar" onClick={() => setPainelComentarios(false)}>×</button></div>
+          {conversas.length === 0 ? (
+            <div className="cempty">Nenhuma conversa aberta. Use a ferramenta 💬 da barra (tecla C) e clique num elemento ou em qualquer lugar do quadro.</div>
+          ) : conversas.map(o => { const ult = o.comments[o.comments.length - 1]; return (
+            <button key={o.id} className="cthread" onClick={() => irParaConversa(o.id)}>
+              <span className="cthread-el">{rotuloDoElemento(o)}</span>
+              <span className="cthread-last"><b>{ult.author}</b> {ult.text.length > 90 ? ult.text.slice(0, 89) + '…' : ult.text}</span>
+              <span className="cthread-meta">{o.comments.length} {o.comments.length === 1 ? 'comentário' : 'comentários'}{ult.at ? ' · ' + quando(ult.at) : ''}</span>
+            </button>
+          ) })}
         </div>
       )}
     </div>
