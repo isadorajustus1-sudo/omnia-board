@@ -311,6 +311,8 @@ h1,h2,h3{font-family:var(--font-serif);font-weight:600;letter-spacing:-.02em}
 .cdel{border:0;background:transparent;color:var(--ink-mute);cursor:pointer;font-size:15px;line-height:1;padding:0 2px;border-radius:4px}
 .cdel:hover{color:#c0392b}
 .ctext{white-space:pre-wrap;word-break:break-word}
+.cedit .cinput{min-height:48px;margin:4px 0 6px}
+.cedit .crow .btn{padding:6px 12px;font-size:13px}
 .cempty{color:var(--ink-mute);font-size:12.5px;padding:4px 2px;line-height:1.45}
 .cinput{width:100%;min-height:56px;border:1px solid var(--line-lilac);border-radius:10px;padding:8px 10px;font:inherit;font-size:13.5px;color:var(--ink);background:#fff;outline:none;resize:vertical;margin-bottom:8px}
 .cinput:focus{border-color:var(--purple-deep)}

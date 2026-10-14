@@ -253,6 +253,8 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
   const [commentFor, setCommentFor] = useState(null)
   const [commentText, setCommentText] = useState('')
   const [painelComentarios, setPainelComentarios] = useState(false)
+  // comentário que a pessoa está editando: { cid, texto }
+  const [editandoComentario, setEditandoComentario] = useState(null)
   const commentForRef = useRef(commentFor); useEffect(() => { commentForRef.current = commentFor }, [commentFor])
   const [guides, setGuides] = useState([])
   const [aviso, setAviso] = useState(null)
@@ -487,7 +489,7 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
 
   // Comentários ficam dentro do próprio elemento (o.comments), então andam
   // junto com ele no tempo real, no salvamento e no desfazer.
-  const abrirComentarios = (id, x, y, novo = false) => { setCommentText(''); setMenu(null); setCommentFor({ id, x, y, novo }) }
+  const abrirComentarios = (id, x, y, novo = false) => { setCommentText(''); setEditandoComentario(null); setMenu(null); setCommentFor({ id, x, y, novo }) }
   // Comentário solto que fechou sem nada escrito não fica no quadro.
   const fecharComentarios = () => {
     const cf = commentForRef.current
@@ -501,6 +503,14 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
     setCommentFor(cf => cf && cf.id === id ? { ...cf, novo: false } : cf)
   }
   const apagarComentario = (id, cid) => mutate(id, o => ({ ...o, comments: (o.comments || []).filter(c => c.id !== cid) }))
+  // Só quem escreveu edita. Texto vazio não apaga: pra isso tem o ×.
+  const salvarEdicaoComentario = (id) => {
+    const ed = editandoComentario; if (!ed) return
+    const t = ed.texto.trim()
+    if (t) mutate(id, o => ({ ...o, comments: (o.comments || []).map(c => c.id === ed.cid && c.text !== t ? { ...c, text: t, editedAt: new Date().toISOString() } : c) }))
+    setEditandoComentario(null)
+  }
+  const meuComentario = (c) => (c.authorId ? c.authorId === meId : c.author === name)
   // Resolver: o comentário solto sai do quadro; no elemento, a conversa some
   // da contagem e volta se alguém comentar de novo. Dá pra desfazer (Ctrl+Z).
   const resolver = (id) => {
@@ -1046,15 +1056,27 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
             <div className="clist">
               {lista.map(c => (
                 <div key={c.id} className="citem">
-                  <div className="ctop"><b>{c.author}</b><span className="cwhen">{quando(c.at)}</span>
-                    {(c.authorId ? c.authorId === meId : c.author === name) && <button className="cdel" title="Apagar meu comentário" onClick={() => apagarComentario(commentFor.id, c.id)}>×</button>}
+                  <div className="ctop"><b>{c.author}</b><span className="cwhen">{quando(c.at)}{c.editedAt ? ' · editado' : ''}</span>
+                    {meuComentario(c) && editandoComentario?.cid !== c.id && <button className="cdel" title="Editar meu comentário" onClick={() => setEditandoComentario({ cid: c.id, texto: c.text })}>✎</button>}
+                    {meuComentario(c) && <button className="cdel" title="Apagar meu comentário" onClick={() => { if (editandoComentario?.cid === c.id) setEditandoComentario(null); apagarComentario(commentFor.id, c.id) }}>×</button>}
                   </div>
-                  <div className="ctext">{c.text}</div>
+                  {editandoComentario?.cid === c.id ? (
+                    <div className="cedit">
+                      <textarea className="cinput" autoFocus value={editandoComentario.texto}
+                        onChange={(e) => setEditandoComentario({ cid: c.id, texto: e.target.value })}
+                        onFocus={(e) => { const v = e.target.value; e.target.setSelectionRange(v.length, v.length) }}
+                        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setEditandoComentario(null) } if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); salvarEdicaoComentario(commentFor.id) } }} />
+                      <div className="crow">
+                        <button className="btn" onClick={() => setEditandoComentario(null)}>Cancelar</button>
+                        <button className="btn primary" disabled={!editandoComentario.texto.trim()} onClick={() => salvarEdicaoComentario(commentFor.id)}>Salvar</button>
+                      </div>
+                    </div>
+                  ) : <div className="ctext">{c.text}</div>}
                 </div>
               ))}
             </div>
           )}
-          <textarea className="cinput" autoFocus placeholder={lista.length ? 'Responder…' : 'Escreva um comentário…'} value={commentText} onChange={(e) => setCommentText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); fecharComentarios() } if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); comentar(commentFor.id) } }} />
+          <textarea className="cinput" autoFocus={!editandoComentario} placeholder={lista.length ? 'Responder…' : 'Escreva um comentário…'} value={commentText} onChange={(e) => setCommentText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); fecharComentarios() } if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); comentar(commentFor.id) } }} />
           <div className="crow">
             <span className="chint">Enter envia · Shift+Enter pula linha</span>
             <button className="btn primary" disabled={!commentText.trim()} onClick={() => comentar(commentFor.id)}>Comentar</button>
