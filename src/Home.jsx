@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react'
 import { supabase } from './supabase'
+import ShareModal from './Share'
 
 export default function Home({ user, onOpenBoard }) {
   const [folders, setFolders] = useState([])
@@ -13,11 +14,11 @@ export default function Home({ user, onOpenBoard }) {
   const load = useCallback(async () => {
     setLoading(true)
     const [f, b] = await Promise.all([
-      supabase.from('folders').select('*').order('name'),
+      user.equipe ? supabase.from('folders').select('*').order('name') : Promise.resolve({ data: [] }),
       supabase.from('boards').select('id,name,folder_id,updated_at,created_by,restricted').order('updated_at', { ascending: false }),
     ])
     setFolders(f.data || []); setBoards(b.data || []); setLoading(false)
-  }, [])
+  }, [user.equipe])
   useEffect(() => { load() }, [load])
 
   const newFolder = async () => {
@@ -71,8 +72,8 @@ export default function Home({ user, onOpenBoard }) {
           onDragLeave={() => setDragOver(d => d === 'root' ? null : d)}
           onDrop={onDropFolder(null)}
         >🗂️ Todos os quadros</button>
-        <div className="side-label"><span>Clientes</span><button className="mini" onClick={newFolder}>+ pasta</button></div>
-        <div className="side-folders">
+        {user.equipe && <div className="side-label"><span>Clientes</span><button className="mini" onClick={newFolder}>+ pasta</button></div>}
+        {user.equipe && <div className="side-folders">
           {folders.map(f => (
             <div key={f.id}
               className={'side-folder-row' + (sel === f.id ? ' on' : '') + (dragOver === f.id ? ' drop' : '')}
@@ -89,7 +90,7 @@ export default function Home({ user, onOpenBoard }) {
             </div>
           ))}
           {!folders.length && <div className="side-empty">nenhuma pasta ainda</div>}
-        </div>
+        </div>}
         <div className="side-user">
           <div className="ava-sm">{(user.name || '?').slice(0, 1).toUpperCase()}</div>
           <div className="side-user-info"><b>{user.name} {user.is_admin && <span className="badge">admin</span>}</b><div className="side-email">{user.email}</div></div>
@@ -99,8 +100,8 @@ export default function Home({ user, onOpenBoard }) {
 
       <main className="main">
         <div className="main-head">
-          <h1>{sel === 'all' ? 'Todos os quadros' : (folders.find(f => f.id === sel)?.name || 'Pasta')}</h1>
-          <button className="btn primary" onClick={newBoard}>+ Novo quadro</button>
+          <h1>{!user.equipe ? 'Quadros compartilhados com você' : sel === 'all' ? 'Todos os quadros' : (folders.find(f => f.id === sel)?.name || 'Pasta')}</h1>
+          {user.equipe && <button className="btn primary" onClick={newBoard}>+ Novo quadro</button>}
         </div>
         {loading ? <div className="muted">Carregando…</div> : (
           <div className="board-grid">
@@ -111,25 +112,29 @@ export default function Home({ user, onOpenBoard }) {
                 onClick={() => onOpenBoard(bd.id)}>
                 <div className="board-thumb">▦</div>
                 <div className="board-meta">
-                  <div className="board-title">{bd.restricted && <span className="lock" title="Restrito: só você e o admin veem">🔒 </span>}{bd.name}</div>
-                  <div className="board-sub">{bd.restricted ? 'restrito a você + admin' : (bd.folder_id ? (folders.find(f => f.id === bd.folder_id)?.name || '—') : 'aberto pra todos')}</div>
+                  <div className="board-title">{bd.restricted && <span className="lock" title="Só os convidados (e quem criou) veem">🔒 </span>}{bd.name}</div>
+                  <div className="board-sub">{!user.equipe ? 'compartilhado com você' : bd.restricted ? 'só convidados' : (bd.folder_id ? (folders.find(f => f.id === bd.folder_id)?.name || '—') : 'aberto pra equipe')}</div>
                 </div>
-                {canManage(bd) && (
+                {user.equipe && (
                   <div className="board-actions" onClick={(e) => e.stopPropagation()}>
-                    <button title={bd.restricted ? 'Abrir pra todo mundo' : 'Deixar só pra mim e o admin'} onClick={() => toggleRestrict(bd)}>{bd.restricted ? '🔒' : '🔓'}</button>
+                    <button title="Compartilhar por e-mail" onClick={() => setShareBoard(bd)}>👥</button>
+                  {canManage(bd) && <>
+                    <button title={bd.restricted ? 'Abrir pra equipe toda' : 'Deixar só pros convidados'} onClick={() => toggleRestrict(bd)}>{bd.restricted ? '🔒' : '🔓'}</button>
                     <button title="Mover para pasta" onClick={() => setMoveBoard(bd)}>📁</button>
                     <button title="Renomear" onClick={() => renameBoard(bd)}>✏️</button>
                     <button title="Apagar" onClick={() => delBoard(bd)}>🗑️</button>
+                  </>}
                   </div>
                 )}
               </div>
             ))}
-            {!visible.length && <div className="muted">Nenhum quadro aqui ainda. Crie o primeiro 👆</div>}
+            {!visible.length && <div className="muted">{user.equipe ? 'Nenhum quadro aqui ainda. Crie o primeiro 👆' : 'Nenhum quadro compartilhado com você ainda.'}</div>}
           </div>
         )}
       </main>
 
-      {shareBoard && <ShareModal board={shareBoard} user={user} onClose={() => setShareBoard(null)} />}
+      {shareBoard && <ShareModal board={shareBoard} user={user} onClose={() => setShareBoard(null)}
+        onChangeRestricted={(nv) => setBoards(bs => bs.map(x => x.id === shareBoard.id ? { ...x, restricted: nv } : x))} />}
 
       {moveBoard && (
         <div className="modal-bg" onClick={() => setMoveBoard(null)}>
@@ -147,43 +152,6 @@ export default function Home({ user, onOpenBoard }) {
           </div>
         </div>
       )}
-    </div>
-  )
-}
-
-function ShareModal({ board, onClose }) {
-  const [members, setMembers] = useState([])
-  const [email, setEmail] = useState('')
-  const [msg, setMsg] = useState('')
-  const [busy, setBusy] = useState(false)
-  const load = useCallback(async () => { const { data } = await supabase.from('board_members').select('user_id, profiles(name,email)').eq('board_id', board.id); setMembers(data || []) }, [board.id])
-  useEffect(() => { load() }, [load])
-  const add = async () => {
-    const em = email.trim().toLowerCase(); if (!em) return
-    setBusy(true); setMsg('')
-    const { data: prof } = await supabase.from('profiles').select('id').eq('email', em).maybeSingle()
-    if (!prof) { setMsg('Essa pessoa ainda não tem conta — peça pra ela entrar 1x no Omnia Board, depois convide.'); setBusy(false); return }
-    const { error } = await supabase.from('board_members').insert({ board_id: board.id, user_id: prof.id })
-    setBusy(false)
-    if (error && !String(error.message).includes('duplicate')) setMsg('Erro: ' + error.message); else { setEmail(''); load() }
-  }
-  const remove = async (uid) => { await supabase.from('board_members').delete().eq('board_id', board.id).eq('user_id', uid); load() }
-  return (
-    <div className="modal-bg" onClick={onClose}>
-      <div className="modal share" onClick={(e) => e.stopPropagation()}>
-        <h1>Compartilhar “{board.name}”</h1>
-        <p>Convide pessoas por e-mail. O admin já vê todos os quadros.</p>
-        <div className="share-add">
-          <input placeholder="email@omniamarketing.com.br" value={email} onChange={e => setEmail(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} />
-          <button className="btn primary" onClick={add} disabled={busy}>Convidar</button>
-        </div>
-        {msg && <div className="share-msg">{msg}</div>}
-        <div className="member-list">
-          {members.map(m => (<div key={m.user_id} className="member"><span>{m.profiles?.name || m.profiles?.email}</span><button onClick={() => remove(m.user_id)}>remover</button></div>))}
-          {!members.length && <div className="muted" style={{ padding: '8px 0' }}>Ninguém convidado ainda.</div>}
-        </div>
-        <button className="btn" style={{ width: '100%', marginTop: 14 }} onClick={onClose}>Fechar</button>
-      </div>
     </div>
   )
 }

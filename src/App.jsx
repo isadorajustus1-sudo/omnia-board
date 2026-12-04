@@ -54,7 +54,10 @@ export default function App() {
 
   if (session === undefined) return <div className="fullscreen center"><div className="spinner" /></div>
   if (!session) return <Auth aviso={erroLink} />
-  const user = { id: session.user.id, email: session.user.email, name: profile?.name || session.user.email.split('@')[0], is_admin: !!profile?.is_admin }
+  // Quem não é @omniamarketing.com.br entrou por convite: vê só os quadros
+  // compartilhados com ele (o RLS garante) e não cria pasta nem quadro.
+  const equipe = (session.user.email || '').toLowerCase().endsWith('@omniamarketing.com.br')
+  const user = { id: session.user.id, email: session.user.email, name: profile?.name || session.user.email.split('@')[0], is_admin: !!profile?.is_admin, equipe }
   if (route) return <Board key={route} boardId={route} boardName={boardName} user={user} onExit={exitBoard} />
   return <Home user={user} onOpenBoard={openBoard} />
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react'
 import { supabase } from './supabase'
+import ShareModal from './Share'
 
 const uid = () => Math.random().toString(36).slice(2, 9)
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
@@ -253,6 +254,11 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
   const [commentFor, setCommentFor] = useState(null)
   const [commentText, setCommentText] = useState('')
   const [painelComentarios, setPainelComentarios] = useState(false)
+  const [compartilhar, setCompartilhar] = useState(null)
+  const abrirCompartilhar = useCallback(async () => {
+    const { data } = await supabase.from('boards').select('id,name,created_by,restricted').eq('id', boardId).maybeSingle()
+    setCompartilhar(data || { id: boardId, name: boardName, created_by: null, restricted: false })
+  }, [boardId, boardName])
   // comentário que a pessoa está editando: { cid, texto }
   const [editandoComentario, setEditandoComentario] = useState(null)
   const commentForRef = useRef(commentFor); useEffect(() => { commentForRef.current = commentFor }, [commentFor])
@@ -949,6 +955,11 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
           <span className="board-name">{boardName}</span>
         </div>
         <div className="top-right">
+          {user.equipe && (
+            <button className="cbtn-top" title="Compartilhar por e-mail" onPointerDown={(e) => e.stopPropagation()} onClick={abrirCompartilhar}>
+              👥<span className="cbtn-lbl">Compartilhar</span>
+            </button>
+          )}
           <button className={'cbtn-top' + (painelComentarios ? ' on' : '')} title="Todas as conversas do quadro" onPointerDown={(e) => e.stopPropagation()} onClick={() => setPainelComentarios(p => !p)}>
             💬 {conversas.length ? conversas.length : ''}<span className="cbtn-lbl">Comentários</span>
           </button>
@@ -959,6 +970,8 @@ export default function Board({ boardId, boardName = 'Quadro', user, onExit }) {
           </div>
         </div>
       </div>
+
+      {compartilhar && <ShareModal board={compartilhar} user={user} onClose={() => setCompartilhar(null)} />}
 
       <div className="toolbar" onPointerDown={(e) => e.stopPropagation()}>
         <button className="tb-btn" title="Desfazer (Ctrl+Z)" onClick={doUndo}>↶</button>

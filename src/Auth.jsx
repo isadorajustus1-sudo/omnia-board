@@ -17,12 +17,12 @@ const DOMAIN = '@omniamarketing.com.br'
  *      a ver com o erro.
  *
  * Agora pedimos um link pra edge function `board-access`, que valida o
- * domínio no servidor e manda o e-mail pelo Microsoft Graph — o mesmo
+ * e-mail no servidor (da Omnia, ou de fora com convite para algum quadro) e manda o e-mail pelo Microsoft Graph — o mesmo
  * caminho dos outros e-mails da Omnia. O mailer nativo do Supabase não
  * serve aqui: tem limite baixo de envio e cai em spam.
  */
 export default function Auth({ aviso = '' }) {
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(() => new URLSearchParams(location.search).get('email') || '')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(aviso)
   const [enviado, setEnviado] = useState('')
@@ -30,11 +30,11 @@ export default function Auth({ aviso = '' }) {
   const submit = async (e) => {
     e?.preventDefault()
     const em = email.trim().toLowerCase()
-    if (!em.endsWith(DOMAIN)) { setErr('Use seu e-mail ' + DOMAIN); return }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { setErr('Esse e-mail não parece certo'); return }
     setBusy(true); setErr('')
     try {
       const { data, error } = await supabase.functions.invoke('board-access', {
-        body: { email: em, redirectTo: window.location.origin },
+        body: { email: em, redirectTo: window.location.origin, board: new URLSearchParams(location.search).get('board') || undefined },
       })
       // A supabase-js descarta o corpo em resposta não-2xx, então o motivo
       // real vem por aqui quando dá ruim.
@@ -72,13 +72,15 @@ export default function Auth({ aviso = '' }) {
             <form onSubmit={submit}>
               <h1>Entrar</h1>
               <p>
-                Quadro branco colaborativo da Omnia. Coloque seu e-mail da empresa
-                que a gente manda um link de entrada — sem senha pra decorar.
+                Quadro branco colaborativo da Omnia. Coloque seu e-mail da empresa,
+                ou o e-mail em que você recebeu o convite, e a gente manda um link
+                de entrada, sem senha pra decorar.
               </p>
               <input
                 autoFocus
                 type="email"
                 placeholder={'voce' + DOMAIN}
+                autoComplete="email"
                 value={email}
                 onChange={(e) => { setEmail(e.target.value); setErr('') }}
               />
@@ -95,7 +97,7 @@ export default function Auth({ aviso = '' }) {
 }
 
 /** Extrai a mensagem que a edge function devolveu no corpo do erro. */
-async function lerErro(error) {
+export async function lerErro(error) {
   const ctx = error?.context
   if (ctx && typeof ctx.text === 'function') {
     try {
